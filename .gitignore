@@ -1,0 +1,74 @@
+# ============================================================
+# Unity 项目 .gitignore
+#
+# 【最重要的一条】绝对不要忽略 *.meta 文件。
+# Assets 下每个资源都有一个同名 .meta，里面存的是 GUID。
+# 场景和 Prefab 靠 GUID 找资源 —— 丢了 .meta，所有引用全断，
+# 别人拉下来就是一个满屏 Missing 的空项目。
+# ============================================================
+
+# ===== Unity 生成的目录：体积大、可由引擎重建，一律不提交 =====
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/ProfilerCaptures/
+/Assets/_Recovery/
+
+# ===== IDE / 编辑器自动生成（换台电脑会重新生成）=====
+.vs/
+.vsconfig
+.vscode/
+.idea/
+*.csproj
+*.sln
+*.slnx
+*.user
+*.suo
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# ===== Unity 构建产物 =====
+*.apk
+*.aab
+*.unitypackage
+*.app
+crashlytics-build.properties
+
+# ===== 崩溃日志与临时文件 =====
+sysinfo.txt
+*.stackdump
+*.tmp
+
+# ===== 系统文件 =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== 暂不纳入版本管理的大体积资源包 =====
+# MageAnimationPack：1.1 GB / 637 个文件，导入后场景与 Animator Controller
+# 里对它的 guid 引用数为 0，实际一处没用上。提交进 git 会把 .git 从
+# 261 MB 撑到 1.4 GB 且二进制无法压缩，事后只能改写历史才能瘦身。
+# 真要启用这套动画：删掉下面这行，并确认已装 Git LFS。
+/Assets/MageAnimationPack/
+/Assets/MageAnimationPack.meta
+
+# School_Katana_Model2_Body.asset：276 MB 的孤立 Mesh（从 FBX 拖出来的网格）。
+# 查过 guid —— School_Katana_Model2.prefab 和 SampleScene 都没有引用它，
+# 是导入时顺手拖出来、之后没用上的残留。留着会把 .git 再撑大 276 MB。
+# 注意：modols/1 里的同名 _Body.asset 不要一起忽略，那份被 prefab 引用着。
+/Assets/modols/School_Katana_Model2/School_Katana_Model2_Body.asset
+
+# 上面那份孤立 Mesh 的 .meta 也一并排除，否则每次 git status 都会有它
+/Assets/modols/School_Katana_Model2/School_Katana_Model2_Body.asset.meta
