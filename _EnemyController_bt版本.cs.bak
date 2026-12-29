@@ -1,0 +1,961 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>
+/// 敌人的状态标识。新增一个值时必须同时在
+/// <see cref="EnemyStateMachine.ToState"/> 里加上对应分支，
+/// 否则查表会返回 null，那一路状态会静默失效。
+/// </summary>
+public enum EnemyState
+{
+    Idle,
+    Move,
+    Attack,
+}
+
+/// <summary>
+/// 敌人控制器：状态机的持有者 + 感知与索敌的执行者。
+/// <para>
+/// 和 <c>PlayerController</c> 最大的区别是【没有 DecideState 里那一堆 if】。
+/// 玩家的状态由输入决定，所以要每帧重新问一次"现在该去哪"；
+/// 敌人的阶段由自身逻辑推进（前摇计时到点就切判定），
+/// 这里只负责回答一个粗粒度的问题："我现在有没有目标"。
+/// </para>
+/// </summary>
+public class EnemyController : MonoBehaviour, IMagicComboHost
+{
+    #region 配置项：引用
+
+    /// <summary>
+    /// 驱动敌人动画的 Animator。允许留空 —— 留空时状态类里的动画调用会被跳过，
+    /// 逻辑照常跑，方便在没有模型的占位物体上先验证 AI。
+    /// </summary>
+    [SerializeField] private Animator animator;
+
+    /// <summary>
+    /// 【要索敌的层】，通常勾 Player。
+    /// <para>
+    /// 注意别和 <see cref="buildLayer"/> 搞反：这里是"我要找谁"，那边是"什么挡住我"。
+    /// 勾反了的表现是"只看得见墙，永远看不见人"。
+    /// </para>
+    /// </summary>
+    [Tooltip("要索敌的层")]
+    [SerializeField] private LayerMask layer;
+
+    /// <summary>
+    /// 【会遮挡视线的层】，通常勾地形和建筑。
+    /// <para>
+    /// 这一层里【不能】放敌人自己或玩家。射线从眼睛出发，起点落在自己身上
+    /// 就会每一次都判定"被挡住"，表现为永远看不见人。
+    /// </para>
+    /// </summary>
+    [Tooltip("会挡住视线的层，别把 Player / Enemy 放进来")]
+    [SerializeField] private LayerMask buildLayer;
+
+    /// <summary>
+    /// 眼睛相对物体原点（脚底）的偏移。射线从这里发出。
+    /// 填得太低会被矮墙挡住，填得太高会"隔着墙看到头顶"。
+    /// </summary>
+    [Tooltip("眼睛相对脚底的偏移，普通人身高填 1.5")]
+    [SerializeField] private Vector3 eyePos = new Vector3(0f, 1.5f, 0f);
+
+    /// <summary>
+    /// 目标身上"瞄准点"的高度偏移。射线打向目标的胸口而不是脚底，
+    /// 否则目标站在矮墙后时，射线会擦着墙顶过去判定成"看得见"。
+    /// </summary>
+    [Tooltip("瞄向目标多高，玩家根节点通常在脚底，填 1.0 大约在胸口")]
+    [SerializeField] private float aimHeight = 1f;
+
+    /// <summary>
+    /// 索敌半径（米）。超出这个距离的目标即使仇恨很高也不会被选中。
+    /// </summary>
+    [Tooltip("索敌半径")]
+    [SerializeField] private float detectRadius = 8f;
+
+    /// <summary>
+    /// 进入攻击状态的水平距离（米）。判定只取 x/z，不含高度差。
+    /// </summary>
+    [Tooltip("进入攻击的距离，只算水平距离")]
+    [SerializeField] private float attackRange = 7.5f;
+
+    /// <summary>
+    /// 退出攻击的距离倍率。1.2 表示要退到 9 米才回追击，
+    /// 中间这段就是迟滞带 —— 没有它，玩家站在边界上前后挪半米会让状态每帧横跳。
+    /// </summary>
+    [Range(1f, 2f)]
+    [Tooltip("退出攻击的距离倍率，1.2 = 退到 1.2 倍距离才回追击")]
+    [SerializeField] private float attackExitRatio = 1.2f;
+
+    /// <summary>
+    /// 最小开火距离。0 表示贴脸也照打；以后想做"太近就后撤"时填 2 左右。
+    /// </summary>
+    [Tooltip("比这个距离还近就不开火，0 = 不限制")]
+    [SerializeField] private float minRange;
+
+    /// <summary>
+    /// 允许施法的最大朝向误差（度）。
+    /// <para>
+    /// 别填太小：转向是渐进的，玩家绕圈时误差会稳定在某个非零值上，
+    /// 填 15 就会变成"一直跟着转、一发也放不出来"，而且不报错。
+    /// </para>
+    /// </summary>
+    [Range(5f, 90f)]
+    [Tooltip("施法允许的朝向误差（度）。太小会在玩家绕圈时永远放不出来")]
+    [SerializeField] private float fireAngle = 45f;
+
+    /// <summary>
+    /// 仇恨表组件。留空时会在 <see cref="Awake"/> 里自动从本物体上找。
+    /// </summary>
+    [Tooltip("仇恨表，留空自动取本物体上的 EnemyAggro")]
+    [SerializeField] private EnemyAggro aggro;
+    /// <summary>
+    /// 法术弹预制体。留空时攻击状态只打日志，不会真的生成弹。
+    /// </summary>
+    [Tooltip("法术弹预制体，留空则只打日志")]
+    [SerializeField] private SpellOrb orbPrefab;
+
+    /// <summary>
+    /// 最早能接下一段的时机（归一化时间）。
+    /// 比它早按下的点击不会被丢弃，而是进缓冲，等到了这个点再生效。
+    /// </summary>
+    [Tooltip("最早能接下一段的时机（0~1），比它早按的点击会进缓冲")]
+    [Range(0f, 1f)]
+    [SerializeField] private float comboNextAt = 0.33f;
+
+    [Header("连招表")]
+    [Tooltip("每段的动画状态名，顺序即出招顺序，必须和 Animator 里的 state 名完全一致")]
+    [SerializeField] private string[] comboClips = { "Attack1", "Attack2", "Attack3", "Attack4" };
+
+    /// <summary>
+    /// 前摇（秒）：这一段动作开始播，到法球真正离手之间的间隔。
+    /// <para>
+    /// 以前切动作和发弹发生在同一帧，所以每一段的球都在动作第 0 帧就冒出来，
+    /// 看起来像"动画还没抬手，弹已经飞了"。这个值就是球比动画晚出来的那段时间。
+    /// </para>
+    /// <para>
+    /// 它是加在间隔后面的，不占动作的播放时间：一发到下一发 = 间隔 + 前摇。
+    /// 所以调大只会让节奏稍慢，不会把每段动画提前切走。
+    /// 0.25~0.45 是正常施法手感；想几乎没前摇就填 0.05
+    /// （填 0 会被 <see cref="Awake"/> 当成没配置，套回默认 0.3 秒）。
+    /// </para>
+    /// </summary>
+    [Tooltip("动作开始到法球出手的前摇（秒）。越大球越晚出来，节奏也略慢")]
+    [SerializeField] private float castWindup = 0.3f;
+
+    /// <summary>
+    /// 一轮打完的"换气"时间（秒）：最后一段放完后，额外等这么久才从第一段重新开始。
+    /// <para>
+    /// 四连射不能无缝循环。没有这个数时，第四发的动作刚播完，
+    /// 下一个普通间隔一到第一发就接上来了，看起来像"最后一发还没落地又开始扫射"。
+    /// </para>
+    /// <para>
+    /// 真正生效的时间 = 普通间隔 + 这个值。填 1 大约等于"四连射之后停一拍"。
+    /// 想完全不要这段停顿就填 0.01（填 0 会被 <see cref="Awake"/> 当成没配置，套回默认 1 秒）。
+    /// </para>
+    /// </summary>
+    [Tooltip("最后一段放完后额外等多久才从第一段重新开始（秒），建议 0.8~2")]
+    [SerializeField] private float comboRoundGap = 1f;
+
+    /// <summary>
+    /// 每一段用的弹道类型，与 <see cref="comboClips"/> 一一对应。
+    /// <para>
+    /// Inspector 里每项是个下拉框：
+    /// <c>Straight</c> = 从法杖口直线飞出去，撞到东西就炸；
+    /// <c>Drop</c> = 在目标头顶跟随一段时间，然后垂直砸下。
+    /// </para>
+    /// <para>
+    /// 数组比动作表短时按 <c>segment % Length</c> 循环取 ——
+    /// 所以只填一项就等于"每一段都用同一种"，不用跟着动作数量改长度。
+    /// </para>
+    /// </summary>
+    [Header("每段弹道类型")]
+    [Tooltip("与 Combo Clips 一一对应。Straight = 直线飞，Drop = 头顶跟随后砸下")]
+    [SerializeField] private OrbMode[] attackModes =
+        { OrbMode.Straight, OrbMode.Straight, OrbMode.Drop, OrbMode.Drop };
+
+    /// <summary>
+    /// 发射点，通常是法杖尖端。留空时依次退回 weapon 位置、自身位置。
+    /// </summary>
+    [Tooltip("发射点，留空则用法杖或自身位置")]
+    [SerializeField] private Transform muzzle;
+
+    [Header("特效")]
+    [Tooltip("杖口闪光。在前摇结束、法球出手的那一帧播放")]
+    [SerializeField] private GameObject muzzleFlash;
+
+    [SerializeField] private GameObject weapon;
+    [SerializeField] private float moveSpeed = 4f;
+    [SerializeField] private float rotateSpeed = 10f;
+    [SerializeField] private float gravity = 10f;
+
+    #endregion
+
+    #region 配置项：节奏与记忆
+
+    /// <summary>
+    /// 索敌的检测间隔（秒）。
+    /// <para>
+    /// 千万不能每帧都扫。一次索敌 = 1 次 OverlapSphere + N 次 Raycast，
+    /// 场上 5 个敌人就是每帧几百次物理查询。0.2 秒一次人眼完全看不出延迟，开销降到 1/12。
+    /// </para>
+    /// </summary>
+    [Tooltip("每隔多久扫一次目标，0.2 秒人眼察觉不到延迟")]
+    [SerializeField] private float scanInterval = 0.2f;
+
+    /// <summary>
+    /// 目标丢失后的记忆时长（秒）。
+    /// <para>
+    /// 这段时间里敌人不会立刻忘掉目标，而是继续朝它最后所在的位置走。
+    /// 这既是"绕柱子不抽搐"的保险，也是"搜索行为"的雏形。
+    /// </para>
+    /// </summary>
+    [Tooltip("看不见目标后还能记住多久")]
+    [SerializeField] private float lostGrace = 1.5f;
+
+    /// <summary>
+    /// 是否打印目标获取/丢失的日志。调 AI 时打开，Console 里能直接看到判定结果。
+    /// </summary>
+    [Tooltip("打印索敌日志，调参时打开")]
+    [SerializeField] private bool logTargetChange = true;
+
+    /// <summary>
+    /// 行为树的 Agent。留空时 <see cref="Awake"/> 会自动取同物体上的组件。
+    /// <para>
+    /// 行为树本身没有感知能力，它只读黑板变量。索敌仍然由
+    /// <see cref="EnemyAggro"/> 和本类的范围/视线检测决定，
+    /// 这里只负责把算好的结果推过去，让树去执行"追、打、回巡逻"。
+    /// </para>
+    /// </summary>
+    [Header("行为树")]
+    [Tooltip("行为树 Agent。每帧把 HasTarget / Target 写进它的黑板")]
+    [SerializeField] private Unity.Behavior.BehaviorGraphAgent behaviorAgent;
+
+    /// <summary>
+    /// 是否把移动与决策交给行为树。
+    /// <para>
+    /// 打开后本类的状态机和 <c>CharacterController.Move</c> 会停止，
+    /// 位移完全由树的 Patrol / Navigate 节点负责。
+    /// </para>
+    /// <para>
+    /// 两套不能同时开：这里用 <c>CharacterController.Move</c>，
+    /// 树的导航节点是直接改 transform，同时启用会每帧互相拉扯，
+    /// 表现是抖动、走两步被拽回来、卡在墙里。
+    /// </para>
+    /// </summary>
+    [Tooltip("勾上后由行为树接管移动与决策，内置状态机停止")]
+    [SerializeField] private bool useBehaviorTree;
+
+    /// <summary>黑板缺变量时只吵一次，避免每帧刷屏。</summary>
+    private bool warnedMissingTargetVar;
+
+    /// <summary>Animator 里是否真有 SpeedMagnitude 参数（这台的 Animator 一个参数都没有）。</summary>
+    private bool hasSpeedParam;
+
+    /// <summary>参数名哈希，避免每帧做字符串比较。</summary>
+    private int speedParamHash;
+
+    /// <summary>上一帧的位置，用来算"这一帧实际走了多远"。</summary>
+    private Vector3 lastBehaviorPos;
+
+    #endregion
+
+    #region 运行时状态
+
+    /// <summary>
+    /// 索敌用的碰撞体缓存。由 <c>OverlapSphereNonAlloc</c> 写入，避免每次扫描都分配新数组。
+    /// <para>
+    /// 长度就是单次扫描能接收的最大碰撞体数量。注意这是"碰撞体数"不是"人数"：
+    /// 玩家身上挂 CharacterController + 受击盒就有 2 个，会占掉 2 个格子。
+    /// </para>
+    /// </summary>
+    private readonly Collider[] buffers = new Collider[16];
+
+    /// <summary>去重用的集合：同一个人身上的多个碰撞体只算一次。每轮扫描前清空复用。</summary>
+    private readonly HashSet<Transform> seenRoots = new HashSet<Transform>();
+
+    /// <summary>状态机。在 <see cref="Awake"/> 里创建，之后只调 <c>Tick</c>。</summary>
+    private EnemyStateMachine enemyStateMachine;
+
+    /// <summary>待机状态对象。唯一 new 的地方就是 <see cref="Awake"/>。</summary>
+    private CharacterController characterController;
+    private SpellOrbPool orbPool;
+
+    /// <summary>
+    /// 是否已经就"没配法术弹池"报过一次警告。
+    /// <c>CastSpell</c> 到点后每帧都会被调，不加这个标志会刷满 Console。
+    /// </summary>
+    private bool warnedNoOrbPool;
+    private EnemyIdleState idleState;
+    private EnemyMoveState moveState;
+    private EnemyAttackState attackState;
+
+    /// <summary>当前锁定的目标。可能为 null。</summary>
+    private Transform target;
+
+    /// <summary>是否有目标。状态机据此在 Idle / Move 之间切换。</summary>
+    private bool hasTarget;
+
+    /// <summary>
+    /// 目标此刻是否在视线内。由 <see cref="RefreshTarget"/> 每轮算一次，
+    /// 攻击判定每帧读它 —— 每帧射线太浪费，而 0.2 秒内视线变化不影响手感。
+    /// </summary>
+    private bool canSeeTarget;
+
+    /// <summary>距上次索敌过了多久，用来做限流。</summary>
+    private float scanTimer;
+
+    /// <summary>目标连续丢失了多久。超过 <see cref="lostGrace"/> 才真的清空目标。</summary>
+    private float lostTimer;
+    private Vector3 moveVector;
+    private float moveY;
+
+    #endregion
+
+    #region 只读属性：供状态类借用
+    public EnemyMoveState EnemyMoveState => moveState;
+    public EnemyIdleState EnemyIdleState => idleState;
+    public EnemyAttackState EnemyAttackState => attackState;
+
+    /// <summary>当前目标。追击状态每帧读它算移动方向，可能为 null。</summary>
+    public Transform Target => target;
+
+    /// <summary>有没有目标。外部（比如攻击状态）可以用它判断"该不该出手"。</summary>
+    public bool HasTarget => hasTarget;
+
+    /// <summary>目标此刻是否可见。攻击判定用，省掉每帧射线。</summary>
+    public bool CanSeeTarget => canSeeTarget;
+
+    /// <summary>仇恨表。给需要主动加仇恨的技能（嘲讽）留的入口。</summary>
+    public EnemyAggro Aggro => aggro;
+
+    public GameObject Weapon => weapon;
+    public SpellOrb OrbPrefab => orbPrefab;
+    public Transform Muzzle => muzzle;
+
+    /// <summary>法术弹池。未配置预制体时为 null。</summary>
+    public SpellOrbPool OrbPool => orbPool;
+
+    /// <summary>
+    /// 连招表：每段的动画状态名，顺序即出招顺序。
+    /// <see cref="PlayerAttackState"/> 靠它决定播哪一段。
+    /// </summary>
+    public string[] ComboClips => comboClips;
+
+    /// <summary>
+    /// 连招表：最早能接下一段的归一化时间。
+    /// 比它早按的点击会进缓冲，等到了这个点再生效。
+    /// </summary>
+    public float ComboNextAt => comboNextAt;
+
+    /// <summary>
+    /// 一轮动作放完后额外等待的时间（秒），见 <see cref="comboRoundGap"/>。
+    /// </summary>
+    public float ComboRoundGap => comboRoundGap;
+
+    /// <summary>
+    /// 动作开始到法球出手的前摇（秒），见 <see cref="castWindup"/>。
+    /// </summary>
+    public float CastWindup => castWindup;
+
+    #endregion
+
+    Animator IMagicComboHost.Animator => animator;
+
+    /// <summary>
+    /// 播某一段连招动画。淡入时长由 runner 传进来，目前两边都用 0.08 秒。
+    /// <para>
+    /// 包一层而不是让 runner 直接调 <c>CrossFadeInFixedTime</c>，是为了以后
+    /// 玩家和敌人想用不同淡入时长时只改这里，runner 一行不动。
+    /// </para>
+    /// </summary>
+    /// <param name="clip">Animator 里的状态名，必须一字不差。</param>
+    /// <param name="fadeTime">淡入时长（秒）。</param>
+    public void PlayComboClip(string clip, float fadeTime)
+    {
+        if (animator != null) animator.CrossFadeInFixedTime(clip, fadeTime);
+    }
+
+    /// <summary>
+    /// 朝向误差的余弦阈值。写成属性而不是 static 常量，
+    /// 是为了在 Inspector 里改 <c>fireAngle</c> 时立刻生效（含 Play 模式）。
+    /// </summary>
+    private float AimDot => Mathf.Cos(fireAngle * Mathf.Deg2Rad);
+
+    /// <summary>
+    /// 放一颗法术弹。朝向没对准、或没配弹预制体时返回 false，
+    /// runner 会下一帧重试，而不是把这一发跳过。
+    /// <para>
+    /// 这里的"生成"只是从池里取一颗已经存在的球并激活它 ——
+    /// 球是开局就建好的（<see cref="Awake"/> 里预热 3 颗），不是每次 new 出来的。
+    /// <c>Get</c> 之后必须紧接着调 Launch 方法：前者只负责激活和清零，
+    /// 不调后者的话球的方向是零向量，会原地悬着等 6 秒超时销毁。
+    /// </para>
+    /// </summary>
+    /// <param name="target">攻击目标，调用方保证非 null。它的 position 就是脚底。</param>
+    /// <param name="segment">这一发用的动作下标，用来查 <see cref="attackModes"/>。</param>
+    /// <returns>真的放出去了返回 true。</returns>
+    public bool CastSpell(Transform target, int segment)
+    {
+        if (target == null) return false;
+
+        // 朝向没对准就不放，等它转过来。转向前置在 EnemyAttackState.Tick 里，
+        // 每帧都在往前追，所以这里只会短暂返回 false
+        Vector3 dir = HorizontalDirection(target);
+        if (dir != Vector3.zero && Vector3.Dot(transform.forward, dir) < AimDot) return false;
+
+        // 没配预制体时 Awake 里不会建池。只在第一次报一次 ——
+        // 这个函数到点后每帧都会被调，不加标志会刷满 Console
+        if (orbPool == null)
+        {
+            if (!warnedNoOrbPool)
+            {
+                warnedNoOrbPool = true;
+                Debug.LogWarning($"[{name}] 没有法术弹池，检查 Orb Prefab 有没有拖上", this);
+            }
+
+            return false;
+        }
+
+        // 发射点在两种弹道之前统一取一次。
+        // 下坠球虽然出生在目标头顶，但施法的那只手照样要闪一下，
+        // 否则玩家看到的是"法师站着不动，远处突然出现一颗球"
+        Vector3 from = ResolveMuzzle();
+
+        // 闪光和出球必须同一帧。CastSpell 只在"前摇走完"那一刻才被调用，
+        // 所以放这里时机正好；如果挪到进攻击状态去播，会变成闪完了干等前摇
+        VfxPool.Play(muzzleFlash, from, muzzle != null ? muzzle.rotation : transform.rotation);
+
+        if (ResolveMode(segment) == OrbMode.Drop)
+        {
+            // 下坠球从目标头顶出现，位置由 LaunchDrop 自己算。
+            // 这里传给 Get 的 pos 只是为了"激活那一帧别留在池容器原点"，
+            // 同一帧内就会被 LaunchDrop 覆盖，玩家看不到中间状态
+            SpellOrb drop = orbPool.Get(target.position, Quaternion.identity);
+            drop.LaunchDrop(target, gameObject);
+            return true;
+        }
+
+        SpellOrb orb = orbPool.Get(from, Quaternion.identity);
+        orb.LaunchStraight(from, target.position, gameObject);
+
+        return true;
+    }
+
+    /// <summary>
+    /// 查这一发该用哪种弹道。
+    /// <para>
+    /// 数组为空（旧场景没这个字段）时退化成直线弹；比动作表短时循环取，
+    /// 所以只配一项也能正常工作。用取模而不是越界返回默认值，
+    /// 是为了让"4 段动作 + 2 项配置"表现为"前两段直线、后两段下坠、再循环"。
+    /// </para>
+    /// </summary>
+    /// <param name="segment">动作下标，可能大于等于数组长度。</param>
+    /// <returns>这一发该用的弹道类型。</returns>
+    private OrbMode ResolveMode(int segment)
+    {
+        if (attackModes == null || attackModes.Length == 0) return OrbMode.Straight;
+
+        // segment 理论上非负，取模前先夹一次，防止传入负数时索引成负
+        int i = segment < 0 ? 0 : segment % attackModes.Length;
+        return attackModes[i];
+    }
+
+    /// <summary>
+    /// 找出弹的出生点。三级兜底：法杖尖端 → 武器物件 → 自身中心。
+    /// <para>
+    /// 不配 muzzle 也能跑，但球会从身体中间冒出来，视觉上不对。
+    /// 缺的那一级不算错误，所以不打日志。
+    /// </para>
+    /// </summary>
+    /// <returns>发射点的世界坐标。</returns>
+    private Vector3 ResolveMuzzle()
+    {
+        if (muzzle != null) return muzzle.position;
+        if (weapon != null) return weapon.transform.position;
+        return transform.position;
+    }
+
+
+    #region Awake：建状态机、建状态对象、兜底取组件
+
+    /// <summary>
+    /// 初始化状态机与六个状态对象。
+    /// <para>
+    /// 这是全工程唯一 new 状态对象的地方。少 new 一个的后果是
+    /// <see cref="EnemyStateMachine.ToState"/> 返回 null，那一路状态永远不会进入，
+    /// 而且不会报错 —— 表现为"敌人站着不动"，很难查。
+    /// </para>
+    /// </summary>
+    private void Awake()
+    {
+        // 没在 Inspector 里拖的话自动找一次，省掉一次手动拖拽
+        if (aggro == null) aggro = GetComponent<EnemyAggro>();
+
+        // 仇恨表依赖 Health 才能记住"谁打过我"。缺了它敌人仍然能靠"看见"索敌，
+        // 但不会记仇，这里给个提示而不是静默失败
+        if (aggro == null)
+            Debug.LogWarning($"[{name}] 没有 EnemyAggro，敌人只能靠视野索敌，不会记仇", this);
+
+        // 兜底：这些字段是在场景最后一次保存之后才加的，旧场景反序列化出来是 0。
+        // 不补的话表现是"敌人站着不动、永远不攻击"，而且不报错，极难查
+        if (attackRange <= 0f) attackRange = 7.5f;
+        if (attackExitRatio <= 1f) attackExitRatio = 1.2f;
+        if (fireAngle <= 0f) fireAngle = 45f;
+        if (moveSpeed <= 0f) moveSpeed = 4f;
+        if (rotateSpeed <= 0f) rotateSpeed = 10f;
+        if (gravity <= 0f) gravity = 10f;
+
+        // 连招表同理：这些字段都是场景最后一次保存之后才加进脚本的，
+        // 旧实例的 YAML 里没有它们，反序列化出来是 null 或空数组。
+        // 不补的话 runner 的 HasTable 恒为 false，Begin 直接 return，
+        // 表现为"敌人抬手了但一颗弹都不放"，而且没有任何报错
+        if (comboClips == null || comboClips.Length == 0)
+        {
+            comboClips = new[] { "Attack1", "Attack2", "Attack3", "Attack4" };
+            Debug.LogWarning(
+                $"[{name}] 连招表是空的，已临时补成 Attack1~4。" +
+                "如果 Animator 里的动作名不是这个，请到 Inspector 的 Combo Clips 里改", this);
+        }
+
+        // 弹道表同理。空的时候默认全走直线 —— 这是最不容易出错的兜底，
+        // 因为下坠球需要玩家看得见头顶那颗球才公平，配错了反而更难查
+        if (attackModes == null || attackModes.Length == 0)
+        {
+            attackModes = new[] { OrbMode.Straight };
+        }
+
+        // 换气时间同理：这个字段是场景最后一次保存之后才加的，旧实例反序列化出来是 0。
+        // 0 在这里等于"四连射无缝循环"，也就是这个字段要解决的那个 bug 本身，
+        // 所以必须把 <= 0 当成"没配置"套回默认值，而不是当成用户主动填的 0
+        if (comboRoundGap <= 0f) comboRoundGap = 1f;
+
+        // 前摇同理，0 等于"动作第一帧就把球射出去"，也就是这个字段要解决的那个问题本身
+        if (castWindup <= 0f) castWindup = 0.3f;
+
+        characterController = GetComponent<CharacterController>();
+
+        // Inspector 里没指定就自动找：挂上组件就能用，不用记得手动拖一次
+        if (behaviorAgent == null) behaviorAgent = GetComponent<Unity.Behavior.BehaviorGraphAgent>();
+
+        // 行为树接管移动时，动画得由 TickBehaviorLocomotion 自己判。
+        // 先查一次参数，避免每帧 SetFloat 一个不存在的名字（那会每帧打一条错误）
+        lastBehaviorPos = transform.position;
+        if (animator != null)
+        {
+            speedParamHash = Animator.StringToHash("SpeedMagnitude");
+            AnimatorControllerParameter[] ps = animator.parameters;
+            for (int i = 0; i < ps.Length; i++)
+            {
+                if (ps[i].nameHash == speedParamHash) { hasSpeedParam = true; break; }
+            }
+        }
+
+        enemyStateMachine = new EnemyStateMachine(this);
+        idleState = new EnemyIdleState(this, animator);
+        moveState = new EnemyMoveState(this, animator);
+        attackState = new EnemyAttackState(this);
+
+        SetWeaponVisible(false);
+        // 池容器放场景根，明确不跟随敌人 —— 挂成敌人子物体的话，
+        // 球会继承它的 transform，敌人转身球跟着变形
+        if (orbPrefab != null)
+        {
+            GameObject poolGo = new GameObject($"{name}_OrbPool");
+            poolGo.transform.SetParent(null);
+
+            // 球活不到 1 秒、间隔 1.5 秒，理论上同时最多 1 颗；
+            // 给 3 是为了以后缩短 Interval 时不用回来改
+            orbPool = new SpellOrbPool(orbPrefab, 3, poolGo.transform);
+        }
+    }
+
+    #endregion
+
+    #region Update：限流索敌 + 推进状态机
+
+    /// <summary>
+    /// 每帧入口。注意两件事的频率不同：索敌被限流到 <see cref="scanInterval"/> 一次，
+    /// 而状态机必须每帧推进，否则动画和计时都会卡顿。
+    /// </summary>
+    private void Update()
+    {
+        scanTimer += Time.deltaTime;
+        if (scanTimer >= scanInterval)
+        {
+            // 直接归零而不是减去间隔：宁可间隔略微偏长，也不让误差慢慢累积
+            scanTimer = 0f;
+            RefreshTarget();
+        }
+        // 交给行为树驱动时到此为止：RefreshTarget 已经在上面跑完（黑板是最新的），
+        // 但位移和决策都必须让出去，否则本类的 CharacterController.Move
+        // 会和树的 transform 直移每帧互顶
+        if (useBehaviorTree)
+        {
+            TickBehaviorLocomotion();
+            return;
+        }
+
+        TickMove();
+        // 把"该去哪"算出来喂给状态机，切换的实际执行在状态机内部
+        enemyStateMachine.Tick(DecideState());
+    }
+
+    /// <summary>
+    /// 行为树接管移动后的动画。
+    /// <para>
+    /// 树的 <c>Patrol</c> / <c>Navigate</c> 只会写 Animator 的 <c>SpeedMagnitude</c> 参数，
+    /// 而这台敌人的 Animator <b>一个参数都没有</b>，所以走起来是滑步。
+    /// 这里按"这一帧实际移动了多远"自己判走/停。
+    /// </para>
+    /// <para>
+    /// 不能用速度场（<c>velocity</c>）来判：树的导航节点是直接改 <c>transform.position</c> 的，
+    /// 没有 Rigidbody 也没有 NavMeshAgent，唯一能拿到的只有位置差分。
+    /// </para>
+    /// </summary>
+    private void TickBehaviorLocomotion()
+    {
+        Vector3 delta = transform.position - lastBehaviorPos;
+        delta.y = 0f;                       // 忽略下落，否则原地掉一下也会切走路
+        lastBehaviorPos = transform.position;
+
+        float speed = delta.magnitude / Mathf.Max(Time.deltaTime, 0.0001f);
+        if (animator == null) return;
+
+        if (hasSpeedParam)
+        {
+            animator.SetFloat(speedParamHash, speed);
+            return;
+        }
+
+        // 没有混合树参数就退回状态切换。0.2 是"几乎站住"的阈值，
+        // 太低会在地面微抖时 Idle/Move 反复横切
+        string want = speed > 0.2f ? "Move" : "Idle";
+        if (!animator.GetCurrentAnimatorStateInfo(0).IsName(want))
+        {
+            animator.CrossFadeInFixedTime(want, 0.1f);
+        }
+    }
+
+    #endregion
+
+    #region RefreshTarget：发现 → 选择 → 记忆
+
+    /// <summary>
+    /// 刷新当前目标。三步走：先让附近看得见的人进入候选池，
+    /// 再从池子里挑仇恨最高的，最后处理"刚丢失"的宽限期。
+    /// <para>
+    /// 命名用 Refresh 而不是 Get：它每次调用都是一次真实的物理查询，
+    /// 叫 Get 会让人以为很便宜然后随手放进 Update 里每帧调。
+    /// </para>
+    /// </summary>
+    private void RefreshTarget()
+    {
+        // ① 发现：把附近看得见的人记进仇恨表（打一笔保底仇恨）
+        ScanNearby();
+
+        // ② 选择：从仇恨表里挑一个当前还能感知到的
+        Transform best = aggro != null ? aggro.PickTarget(CanPerceive, target) : null;
+
+        if (best != null)
+        {
+            // 找到了就立刻清零记忆计时器，避免"看见一下又丢失"被误判成持续丢失
+            bool changed = best != target;
+            target = best;
+            lostTimer = 0f;
+
+            if (changed && logTargetChange)
+                Debug.Log($"[{name}] 锁定目标 {best.name}", this);
+        }
+        else
+        {
+            // 目标被销毁（Unity 的"假 null"：引用还在，但 == null 为 true）时不必等宽限期。
+            // 不单独处理的话，接下来 1.5 秒里 Target 会指向一个已经不存在的东西，
+            // 追击状态读它的 position 会直接抛 MissingReferenceException
+            if (target == null)
+            {
+                lostTimer = lostGrace;
+            }
+            else
+            {
+                // 没找到不等于立刻忘：宽限期内继续记着，朝最后位置走
+                lostTimer += scanInterval;
+
+                if (lostTimer >= lostGrace)
+                {
+                    if (logTargetChange)
+                        Debug.Log($"[{name}] 丢失目标 {target.name}（{lostGrace} 秒内没再感知到）", this);
+
+                    target = null;
+                }
+            }
+        }
+
+        // hasTarget 是 DecideState 唯一的依据，放最后统一更新，避免中途出现不一致的中间态
+        hasTarget = target != null;
+
+        // 视线在这里算一次就够。放最后是因为 target 刚被定下来，
+        // 上面分支里可能刚清空过它
+        canSeeTarget = hasTarget && HasLineOfSight(target);
+
+        // 感知结果每帧推给行为树。两个变量必须成对写：
+        // 只写 HasTarget 会变成"有目标但 Target 是空引用"，
+        // 这时 Navigate To Target 静默返回 Failure、Try In Order 每帧重跑，
+        // Console 一条错误都没有，表现就是敌人站着不动 —— 最难查的一种状态
+        if (behaviorAgent != null)
+        {
+            behaviorAgent.SetVariableValue("HasTarget", hasTarget);
+
+            // 用显式的目标判断而不是三元判断 target 本身：
+            // 目标被销毁后 Transform 是 Unity 的"假 null"，传进黑板会留一个失效引用
+            bool written = behaviorAgent.SetVariableValue(
+                "Target", hasTarget && target != null ? target.gameObject : null);
+
+            // 黑板里没有这个同名变量时，SetVariableValue 只返回 false，不报错。
+            // 表现是导航节点拿到空引用、静默失败、整棵树每帧重跑而敌人不动，
+            // 从 Console 完全看不出问题 —— 所以这里必须吵一声，而且只吵一次
+            if (!written && !warnedMissingTargetVar)
+            {
+                warnedMissingTargetVar = true;
+                Debug.LogWarning(
+                    $"[{name}] 行为树的黑板里没有名为 \"Target\" 的 GameObject 变量，" +
+                    "Navigate To Target 会一直静默失败（敌人不动）。请在图的 Blackboard 里补上这个变量。", this);
+            }
+        }
+    }
+
+    #endregion
+
+    #region ScanNearby：球形范围内的发现
+
+    /// <summary>
+    /// 找出半径内"看得见"的目标，逐个往仇恨表里打一笔保底仇恨。
+    /// <para>
+    /// 为什么发现也要写进仇恨表、而不是直接返回一个列表：
+    /// 那样"选择"就会出现两套并列的逻辑（仇恨高的 vs 距离近的），
+    /// 谁优先、怎么合并会越来越难调。统一折算成仇恨值之后，
+    /// 所有候选都躺在同一张表里比大小，规则只有一条。
+    /// </para>
+    /// </summary>
+    private void ScanNearby()
+    {
+        if (aggro == null) return;
+
+        Vector3 origin = transform.position + eyePos; 
+        //   queryTriggerInteraction —— Ignore 表示忽略 IsTrigger 的碰撞体，
+        //                  否则触发器区域（比如拾取范围）也会被当成目标
+        // 返回值为实际写入的数量，可能小于数组长度
+        int count = Physics.OverlapSphereNonAlloc(origin, detectRadius, buffers, layer, QueryTriggerInteraction.Ignore);
+
+        // 每轮复用同一个集合，先清空。不清的话上一轮的目标会残留，导致永远只认第一批人
+        seenRoots.Clear();
+
+        for (int i = 0; i < count; i++)
+        {
+            Collider col = buffers[i];
+            if (col == null) continue;
+
+            // 用 Health 认身份，和 WeaponBlade 的判定口径保持一致：
+            // "挂了 Health 的东西才算可交战目标"。这样 Player 层上的纯装饰物不会被当成敌人
+            Health hp = col.GetComponentInParent<Health>();
+
+            // 没血条的不是目标；尸体也不追
+            if (hp == null || hp.IsDead) continue;
+
+            // 用 Health 所在的 Transform 去重，而不是 transform.root：
+            // 玩家身上有 CharacterController、可能还有受击盒，同一个人会占好几个槽位；
+            // 而 root 在多级父子结构下可能跑到更上层的空物体上，位置就错了
+            Transform who = hp.transform;
+
+            // Add 返回 false 说明这个人这轮已经处理过了，跳过
+            if (!seenRoots.Add(who)) continue;
+
+            // 墙后的人不算发现。注意这里必须真的查视线，
+            // 只靠球形范围的话，敌人会隔着墙锁定玩家然后一直撞墙
+            if (!HasLineOfSight(who)) continue;
+
+            aggro.MarkSeen(who);
+        }
+    }
+
+    #endregion
+
+    #region CanPerceive：感知判定（距离门 + 视线门）
+
+    /// <summary>
+    /// 判断某个目标此刻能否被感知到。作为委托传给 <see cref="EnemyAggro.PickTarget"/>。
+    /// <para>
+    /// 两道门都必须过：只查视线不查距离，敌人会锁定 30 米外的人；
+    /// 只查距离不查视线，敌人会锁定墙后的人。
+    /// </para>
+    /// </summary>
+    /// <param name="t">待判定的目标，允许为 null。</param>
+    /// <returns>在索敌半径内且视线没被挡住时返回 true。</returns>
+    public bool CanPerceive(Transform t)
+    {
+        if (t == null) return false;
+
+        // 用 sqrMagnitude 而不是 Distance：开方没有意义，比较平方值等价且更快
+        Vector3 eye = transform.position + eyePos;
+        Vector3 aim = t.position + Vector3.up * aimHeight;
+
+        if ((aim - eye).sqrMagnitude > detectRadius * detectRadius) return false;
+
+        return HasLineOfSight(t);
+    }
+
+    #endregion
+
+    #region HasLineOfSight：墙体遮挡检测
+
+    /// <summary>
+    /// 判断从眼睛到目标胸口之间有没有被 <see cref="buildLayer"/> 挡住。
+    /// </summary>
+    /// <param name="t">目标，允许为 null（返回 false）。</param>
+    /// <returns>两点之间没有任何遮挡物时返回 true。</returns>
+    public bool HasLineOfSight(Transform t)
+    {
+        if (t == null) return false;
+
+        Vector3 eye = transform.position + eyePos;
+        Vector3 aim = t.position + Vector3.up * aimHeight;
+
+        Vector3 dir = aim - eye;
+        float dist = dir.magnitude;
+
+        // 两点几乎重合时方向向量没有意义（归一化会得到 NaN），直接判可见
+        if (dist < 0.01f) return true;
+
+        dir /= dist;    // 归一化，之后 dist 才是"从起点到目标"的准确距离
+
+        // 起点往后退 15cm：贴墙站的时候眼睛可能落在墙体碰撞体内部，
+        // 而 Physics.Raycast 【不检测起点所在的碰撞体】，射线会直接穿出去，
+        // 把身后的墙判成"没挡住" —— 表现就是贴着墙反而能看见人
+        Vector3 start = eye - dir * 0.15f;
+        float castDist = dist + 0.15f;  // 距离要补上这退的 15cm，否则打不到目标胸口
+        return !Physics.Raycast(start, dir, out _, castDist, buildLayer, QueryTriggerInteraction.Ignore);
+    }
+
+    #endregion
+
+    public bool CanAttack(Transform t, float maxRange)
+    {
+        if (t == null) return false;
+
+        Vector3 d = t.position - transform.position;
+        float horizontal = Mathf.Sqrt(d.x * d.x + d.z * d.z);
+
+        // minRange 为 0 时下面这个比较恒不成立，等于不限制
+        return horizontal <= maxRange && horizontal >= minRange;
+    }
+
+    #region TickMoveInfo,TickMove,StopMove控制移动
+
+    public void TickMove()
+    {
+        moveY -= gravity * Time.deltaTime;
+        if (characterController.isGrounded) moveY = -2f;
+        characterController.Move(moveVector * Time.deltaTime + Vector3.up * moveY * Time.deltaTime);
+    }
+
+    /// <summary>
+    /// 算出"从自己指向目标"的水平方向（单位向量，已去掉 y）。
+    /// <para>
+    /// 抽出来是因为转向、移动、攻击距离判定三处都要这个方向。
+    /// 各自手写一遍最容易出现"一个算了 y、一个没算"的口径不一致 ——
+    /// 表现就是明明站在范围内却判成范围外，或者反过来。
+    /// </para>
+    /// </summary>
+    /// <param name="t">目标，允许为 null（返回零向量）。</param>
+    /// <returns>目标与自己水平位置重合时返回零向量，调用方必须先判零再归一化。</returns>
+    public Vector3 HorizontalDirection(Transform t)
+    {
+        if (t == null) return Vector3.zero;
+
+        Vector3 d = new Vector3(
+            t.position.x - transform.position.x,
+            0f,
+            t.position.z - transform.position.z);
+
+        // 两点几乎重合时 normalized 会得到零向量，
+        // 拿零向量去 LookRotation 会刷 "Look rotation viewing vector is zero" 的警告
+        return d.sqrMagnitude < 1e-4f ? Vector3.zero : d.normalized;
+    }
+
+    /// <summary>
+    /// 只转向目标，不产生任何位移。给攻击状态用：远程要面向目标才能放箭，
+    /// 但前摇期间一步都不能走。
+    /// <para>
+    /// 和 <see cref="TickMoveInfo"/> 的区别只有一句：这里不写 <c>moveVector</c>。
+    /// 所以调用它的那个状态必须自己保证 <c>moveVector</c> 是零。
+    /// </para>
+    /// </summary>
+    /// <param name="t">要面向的目标，允许为 null（直接返回，保持当前朝向）。</param>
+    public void FaceTarget(Transform t)
+    {
+        Vector3 dir = HorizontalDirection(t);
+        if (dir == Vector3.zero) return;
+
+        Quaternion rot = Quaternion.LookRotation(dir);
+        transform.rotation = Quaternion.Slerp(transform.rotation, rot, rotateSpeed * Time.deltaTime);
+    }
+
+    /// <summary>
+    /// 算出这一帧该走多远。转向和位移分开算：
+    /// 朝向没对上时用 <c>turnFactor</c> 减速，避免"侧着身子横着平移"的滑步感。
+    /// </summary>
+    /// <param name="t">追击目标。为 null 或与自己重合时原地停住。</param>
+    public void TickMoveInfo(Transform t)
+    {
+        Vector3 dir = HorizontalDirection(t);
+
+        // 这里必须主动刹车，不能直接 return：
+        // 目标在宽限期结束被清空后，Move 状态还会继续 Tick 几帧，
+        // 直接 return 的话 moveVector 保留上一帧的值，敌人会顺着原方向一直滑出去
+        if (dir == Vector3.zero)
+        {
+            moveVector = Vector3.zero;
+            return;
+        }
+
+        FaceTarget(t);
+
+        float dot = Vector3.Dot(transform.forward, dir);
+        float turnFactor = Mathf.Lerp(0.15f, 1f, Mathf.InverseLerp(-1f, 0.7f, dot));
+        moveVector = dir * moveSpeed * turnFactor;
+    }
+    public void StopMove()
+    {
+        moveVector = Vector3.zero;
+    }
+
+    #endregion
+
+    #region DecideState：状态机每帧要的"该去哪"
+
+    /// <summary>
+    /// 回答"当前该处于哪个状态"。敌人这里只有一个判断维度：有没有目标。
+    /// <para>
+    /// 之所以比 <c>PlayerController.DecideState</c> 短得多：玩家的状态由输入驱动，
+    /// 要处理跳跃、闪避、攻击的优先级；敌人的前摇/判定/硬直是线性推进的，
+    /// 由各个状态类自己计时切换，不需要每帧重新裁决。
+    /// </para>
+    /// </summary>
+    /// <returns>有目标 → <see cref="EnemyState.Move"/>；否则 <see cref="EnemyState.Idle"/>。</returns>
+    public EnemyState DecideState()
+    {
+        if (!hasTarget) return EnemyState.Idle;
+
+        bool attacking = enemyStateMachine.Current == EnemyState.Attack;
+        //判断切换状态的距离
+        float edge = attacking ? attackRange * attackExitRatio : attackRange;
+
+        return canSeeTarget && CanAttack(target, edge)
+            ? EnemyState.Attack
+            : EnemyState.Move;
+    }
+    #endregion
+    public void SetWeaponVisible(bool visible)
+    {
+        if(weapon != null) weapon.SetActive(visible);
+    }
+}

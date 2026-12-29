@@ -1,0 +1,160 @@
+using UnityEngine;
+
+/// <summary>突刺类技能的数据资产：按 R 向前高速冲刺，沿途留下剑刃，到一个时间点引爆，造成多段伤害。
+/// <para>【为什么单独一个资产类型，而不是复用 <see cref="SkillDefinition"/>】两者的时间结构完全不同：
+/// 技能是"围着原地转的动画 + 判定窗口"，突刺是"位移 + 沿途留点 + 延时引爆"。
+/// 硬塞进一个类里会变成一大半字段长期为 0，Inspector 里全是噪音，而且以后再加第三种技能还得继续堆。
+/// 共用的是最底层的 <see cref="DamageInfo"/> / <see cref="Health"/> / <see cref="VfxPool"/>，那才是真正该复用的东西。</para>
+/// <para>【时间单位是秒，不是归一化进度】技能那边的窗口用 0~1 的归一化时间，因为要跟动画长度对齐；
+/// 突刺这边要配的是"什么时候放 Ground Burst""什么时候引爆""每段伤害间隔多久"，
+/// 这些是独立于动画长度的节奏参数 —— 换成归一化反而要多算一次除法，改动画长度时还得重调。</para>
+/// </summary>
+[CreateAssetMenu(menuName = "Player/Dash Skill Definition", fileName = "DashSkill_")]
+public class DashSkillDefinition : ScriptableObject
+{
+    [Header("动画与音效")]
+    [Tooltip("冲刺时播放的 Animator 状态名。播放器里没有这个状态就不会播动画（判定照常执行）")]
+    [SerializeField] private string animatorStateName = "Attack2";
+
+    [Tooltip("释放瞬间的音效，可留空")]
+    [SerializeField] private AudioClip castSfx;
+
+    [Header("冲刺")]
+    [Tooltip("冲刺持续多少秒")]
+    [SerializeField] private float dashTime = 0.35f;
+
+    [Tooltip("冲刺总的水平距离（米）。速度 = 距离 / 时长，会自动算出来")]
+    [SerializeField] private float dashDistance = 7f;
+
+    [Tooltip("冲刺拖影特效，可留空")]
+    [SerializeField] private GameObject trailFx;
+
+    [Header("自动索敌")]
+    [Tooltip("自动索敌半径（米）。范围内有敌人时，起手先转向最近的那个，再朝它突刺；范围内没有敌人就按当前朝向突刺")]
+    [SerializeField] private float autoLockRadius = 8f;
+
+    [Tooltip("自动索敌认哪些层。默认只认 Enemy 层")]
+    [SerializeField] private LayerMask autoLockMask = 1 << 6;
+
+    [Header("沿途剑刃")]
+    [Tooltip("沿途留下的剑刃特效")]
+    [SerializeField] private GameObject bladeFx;
+
+    [Tooltip("每隔多少米留一枚剑刃")]
+    [SerializeField] private float bladeSpacing = 0.9f;
+
+    [Tooltip("剑刃特效的缩放倍数，1 = 原大小")]
+    [SerializeField] private float bladeScale = 1f;
+
+    [Tooltip("引爆瞬间每枚剑刃上播的特效，可留空。只在引爆那一刻放一次，不随段数重复")]
+    [SerializeField] private GameObject bladeBurstFx;
+
+    [Header("引爆")]
+    [Tooltip("引爆前播的地面爆裂特效（ARPG_White_Ground_Burst）")]
+    [SerializeField] private GameObject burstFx;
+
+    [Tooltip("从起手到播放 Ground Burst 的秒数")]
+    [SerializeField] private float burstAt = 0.45f;
+
+    [Tooltip("从起手到引爆的秒数（时间戳）。到这一刻开始结算第一段伤害")]
+    [SerializeField] private float detonateAt = 1f;
+
+    [Tooltip("伤害段数。每段单独算一次伤害，各自的数值在下面填")]
+    [SerializeField] private int segmentCount = 4;
+
+    [Tooltip("两段伤害之间的间隔（秒）")]
+    [SerializeField] private float segmentInterval = 0.12f;
+
+    [Tooltip("每一段的伤害值，按顺序填。段数改了这里会自动对齐长度")]
+    [SerializeField] private float[] segmentDamage = { 10f, 12f, 15f, 20f };
+
+    [Tooltip("每枚剑刃的伤害半径（米）。目标只要在任意一枚剑刃的这个范围内就会挨打")]
+    [SerializeField] private float radius = 1.6f;
+
+    [Tooltip("哪些层的物体算目标。默认只打 Enemy 层")]
+    [SerializeField] private LayerMask targetMask = 1 << 6;
+
+    [Tooltip("伤害类型，决定查哪条抗性")]
+    [SerializeField] private DamageType damageType = DamageType.Physical;
+
+    [Range(0f, 1f)]
+    [Tooltip("暴击率，0 = 不暴击")]
+    [SerializeField] private float critRate = 0.2f;
+
+    [Tooltip("暴击倍率，只在触发暴击时生效")]
+    [SerializeField] private float critMultiplier = 2f;
+
+    [Header("冷却与打断")]
+    [Tooltip("冷却时间（秒）。从起手那一刻开始算")]
+    [SerializeField] private float cooldown = 8f;
+
+    [Tooltip("起手后多少秒内允许被受击打断（0 = 全程霸体）")]
+    [SerializeField] private float interruptWindow = 0.35f;
+
+    [Range(0f, 1f)]
+    [Tooltip("被打断时返还的冷却比例：1 = 不进 CD，0 = 吃满")]
+    [SerializeField] private float interruptCdReturn = 0.7f;
+
+    #region 只读访问器：状态类只读这些，不直接碰序列化字段
+
+    public string AnimatorStateName => animatorStateName;
+    public AudioClip CastSfx => castSfx;
+    public float DashTime => Mathf.Max(0.01f, dashTime);
+    public float DashDistance => Mathf.Max(0f, dashDistance);
+    /// <summary>冲刺速度（米/秒）= 距离 ÷ 时长。</summary>
+    public float DashSpeed => DashDistance / DashTime;
+    public GameObject TrailFx => trailFx;
+    /// <summary>自动索敌半径（米）。0 表示从不自动转向，永远按当前朝向突刺。</summary>
+    public float AutoLockRadius => Mathf.Max(0f, autoLockRadius);
+    /// <summary>自动索敌要检查的层。</summary>
+    public LayerMask AutoLockMask => autoLockMask;
+    public GameObject BladeFx => bladeFx;
+    public float BladeSpacing => Mathf.Max(0.1f, bladeSpacing);
+    public float BladeScale => bladeScale > 0f ? bladeScale : 1f;
+    public GameObject BladeBurstFx => bladeBurstFx;
+    public GameObject BurstFx => burstFx;
+    public float BurstAt => Mathf.Max(0f, burstAt);
+    public float DetonateAt => Mathf.Max(0f, detonateAt);
+    public int SegmentCount => Mathf.Max(1, segmentCount);
+    public float SegmentInterval => Mathf.Max(0f, segmentInterval);
+    public float Radius => Mathf.Max(0.01f, radius);
+    public LayerMask TargetMask => targetMask;
+    public DamageType DamageType => damageType;
+    public float CritRate => Mathf.Clamp01(critRate);
+    public float CritMultiplier => critMultiplier <= 0f ? 1f : critMultiplier;
+    public float Cooldown => Mathf.Max(0f, cooldown);
+    public float InterruptWindow => Mathf.Max(0f, interruptWindow);
+    public float InterruptCdReturn => Mathf.Clamp01(interruptCdReturn);
+
+    /// <summary>整段演出的理论结尾时刻（最后一段伤害交完之后的时刻，不含特效尾巴）。</summary>
+    public float EndTime => DetonateAt + SegmentCount * SegmentInterval;
+
+    public bool IsValid => !string.IsNullOrEmpty(animatorStateName);
+
+    /// <summary>取第 index 段的伤害值。索引越界时夹到合法范围，避免数组长度和段数不一致时报错。</summary>
+    public float GetSegmentDamage(int index)
+    {
+        if (segmentDamage == null || segmentDamage.Length == 0) return 0f;
+        return segmentDamage[Mathf.Clamp(index, 0, segmentDamage.Length - 1)];
+    }
+
+    #endregion
+
+    /// <summary>Inspector 里改段数时，把伤害数组对齐到同样长度：短了补 0，长了截断。
+    /// 为什么要对齐：段数是"打几下"的唯一来源，数组长度不一致会让后几段静默取到上一段的值。</summary>
+    private void OnValidate()
+    {
+        if (segmentCount < 1) segmentCount = 1;
+
+        if (segmentDamage == null || segmentDamage.Length != segmentCount)
+        {
+            float[] resized = new float[segmentCount];
+            if (segmentDamage != null)
+            {
+                int n = Mathf.Min(segmentDamage.Length, segmentCount);
+                for (int i = 0; i < n; i++) resized[i] = segmentDamage[i];
+            }
+            segmentDamage = resized;
+        }
+    }
+}

@@ -1,0 +1,132 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>技能的命中形状：决定"打中判定"用哪个物理 API，以及界面上该画什么预览。
+/// <para>放在单独文件里而不是塞进 SkillDefinition：敌人、玩家的技能共用这一套形状，
+/// 以后如果有"陷阱/光环"之类不通过 SkillDefinition 描述的来源，也能直接引用这个枚举。</para>
+/// </summary>
+public enum SkillHitShape
+{
+    /// <summary>球形：以技能释放点（或目标点）为圆心的一次性判定，最常见的爆炸/新星。</summary>
+    Sphere,
+
+    /// <summary>胶囊：沿角色朝向的柱状判定，适合"突进/横扫一道"。</summary>
+    Capsule,
+
+    /// <summary>盒形：沿朝向的长方体判定，适合"前方矩形区域"。</summary>
+    Box,
+
+    /// <summary>扇形：以朝向为轴、张开一定角度的锥形判定，适合"前方扇形 AOE"。</summary>
+    Cone,
+}
+
+[CreateAssetMenu(menuName = "Player/Skill Definition", fileName = "Skill_")]
+public class SkillDefinition : ScriptableObject
+{
+    [Header("表现")]
+    [Tooltip("技能在 Animator 里的状态名，必须和 Controller 里的 state 一字不差")]
+    [SerializeField] private string animatorStateName = "Skill1";
+    [Tooltip("释放瞬间的音效（可空）")]
+    [SerializeField] private AudioClip castSfx;
+
+    [Header("时间结构（复用攻击的窗口表）")]
+    [Tooltip("伤害时间区间。一行 = 一次生效；同一段动画可以填多行。start 之前是前摇、end 之后是后摇")]
+    [SerializeField] private List<HitWindow> windows = new List<HitWindow>();
+
+    [Header("定格（归一化时间 0~1）")]
+    [Tooltip("定格点：动作播到这个进度就把 Animator.speed 设成 0 停住（归一化时间 0~1）")]
+    [Range(0f, 1f)] [SerializeField] private float loopEnd = 0.6f;
+
+    [Tooltip("定格时长（秒）。整段只定格这一次：播到 loopEnd 时把 Animator.speed 设成 0，停这么久再恢复。\n" +
+             "这是把动作拉长的做法：不拽播放头，所以不会抽搐；但它不重复循环段，只是把这一个姿势多停一会儿。\n" +
+             "0 = 不定格")]
+    [Min(0f)] [SerializeField] private float loopHold = 0.25f;
+    [Tooltip("循环时是否每圈都重新结算伤害窗口。\n" +
+             "关（默认）：循环只用来把动作拉长，伤害与特效只在第一遍出一次。\n" +
+             "开：定格结束后，剩下的动作会再结算一遍窗口。")]
+    [SerializeField] private bool hitEachLoop;
+
+    [Header("特效")]
+    [Tooltip("每一次伤害窗口生效时播的特效（可空）。默认循环不重播，勾了 Hit Each Loop 才会每圈一次")]
+    [SerializeField] private GameObject fxPrefab;
+    [Tooltip("特效生成点：从角色原点沿朝向偏移多远（米）")]
+    [SerializeField] private float fxDistance = 1.5f;
+
+    [Header("代价")]
+    [Tooltip("冷却秒数，从起手那一帧开始算")]
+    [SerializeField] private float cooldown = 5f;
+    [Tooltip("蓝耗，0 = 不消耗")]
+    [SerializeField] private float manaCost;
+
+    [Header("霸体与打断")]
+    [Tooltip("起手后多少秒内允许被受击打断（0 = 全程霸体，填很大 = 全程可打断）")]
+    [SerializeField] private float interruptWindow = 2f;
+    [Tooltip("被打断时返还的冷却比例：1 = 不进 CD，0.8 = 只吃 20% 的 CD，0 = 吃满")]
+    [Range(0f, 1f)]
+    [SerializeField] private float interruptCdReturn = 0.8f;
+
+    [Header("判定")]
+    [SerializeField] private SkillHitShape shape = SkillHitShape.Sphere;
+    [SerializeField] private float radius = 2f;
+    [SerializeField] private float range = 8f;
+    [SerializeField] private LayerMask targetMask = 1 << 6;
+    [SerializeField] private float damage = 30f;
+    [SerializeField] private DamageType damageType = DamageType.Yingyang;
+    [Tooltip("同一目标两次伤害的最小间隔（秒）。技能生效期间每帧都会尝试结算，靠这个间隔控制频率")]
+    [SerializeField] private float hitInterval = 0.5f;
+
+    [Tooltip("判定区域相对角色的偏移（本地空间，会跟着角色朝向转）。(0,1,0) = 脚下往上 1 米；(0,1,3) = 整块往前挪 3 米")]
+    [SerializeField] private Vector3 hitOffset = new Vector3(0f, 1f, 0f);
+
+    public string AnimatorStateName => animatorStateName;
+    public AudioClip CastSfx => castSfx;
+    public IReadOnlyList<HitWindow> Windows => windows;
+    public float LoopEnd => loopEnd;
+
+    /// <summary>每一圈在循环段终点定格多久（秒）。用 speed = 0 停住，不拽播放头。</summary>
+    public float LoopHold => Mathf.Max(0f, loopHold);
+
+    /// <summary>循环时是否每圈都重新结算伤害窗口。false = 循环只拉长动作，伤害/特效只出一次。</summary>
+    public bool HitEachLoop => hitEachLoop;
+    public GameObject FxPrefab => fxPrefab;
+    public float FxDistance => fxDistance;
+    public float Cooldown => cooldown;
+    public float ManaCost => manaCost;
+    public SkillHitShape Shape => shape;
+    public float Radius => radius;
+    public float Range => range;
+    public LayerMask TargetMask => targetMask;
+    public float Damage => damage;
+    public DamageType DamageType => damageType;
+
+    /// <summary>同一目标两次命中的最小间隔（秒）。防止每帧结算把同一只怪打成筛子。</summary>
+    public float HitInterval => Mathf.Max(0.01f, hitInterval);
+
+    /// <summary>判定区域相对角色的偏移（本地空间）。
+    /// <para>用本地空间而不是世界空间：角色一转身，判定区域要跟着转到面前去，
+    /// 否则"往前打"的技能会在背对目标时打到身后。</para></summary>
+    public Vector3 HitOffset => hitOffset;
+
+    /// <summary>起手后多少秒内允许被受击打断。<b>过了这个窗口就是霸体</b>，挨打也不收尾。</summary>
+    public float InterruptWindow => Mathf.Max(0f, interruptWindow);
+
+    /// <summary>被打断时返还的冷却比例（0~1）。0.8 = 只吃 20% 的 CD。</summary>
+    public float InterruptCdReturn => Mathf.Clamp01(interruptCdReturn);
+
+    /// <summary>至少得有一个动画状态名和一个窗口，否则这个技能没有任何意义。</summary>
+    public bool IsValid => !string.IsNullOrEmpty(animatorStateName) && windows != null && windows.Count > 0;
+
+    /// <summary>窗口表的起点/终点必须递增，否则结算顺序会乱。定格点也在这里夹到 0~1。</summary>
+    private void OnValidate()
+    {
+        loopEnd = Mathf.Clamp01(loopEnd);
+
+        if (windows == null) return;
+        for (int i = 0; i < windows.Count; i++)
+        {
+            windows[i].start = Mathf.Clamp01(windows[i].start);
+            windows[i].end = Mathf.Clamp01(windows[i].end);
+            if (windows[i].end < windows[i].start) windows[i].end = windows[i].start;
+        }
+    }
+}
