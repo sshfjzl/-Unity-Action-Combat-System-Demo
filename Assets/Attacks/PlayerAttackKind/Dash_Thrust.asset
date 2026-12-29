@@ -1,0 +1,63 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 56f55dc682e29e94f9279f1365a03014, type: 3}
+  m_Name: Dash_Thrust
+  m_EditorClassIdentifier: Assembly-CSharp::DashSkillDefinition
+  skillName: "\u62D4\u5200\u5F0F\xB7\u9634\u9633\u88C2"
+  castSfx: {fileID: 0}
+  cooldown: 4
+  castWindup: 0.1
+  canBeParried: 1
+  interruptCdReturn: 1
+  shape: 2
+  radius: 1
+  range: 6.5
+  hitOffset: {x: 0, y: 1, z: -6.5}
+  showHitPreview: 1
+  targetMask:
+    serializedVersion: 2
+    m_Bits: 64
+  damageType: 3
+  energyGainOnHit: 5
+  enemyRageGain: 2
+  animatorStateName: Dash_Thrust
+  dashTime: 0.35
+  dashDistance: 7
+  trailFx: {fileID: 4062359760759018480, guid: c38ad4738b91478458ba224ab34eb102, type: 3}
+  trailPose:
+    distance: 0
+    offset: {x: 0, y: 1, z: -1}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 1, y: 1, z: 1}
+  autoLockRadius: 8
+  autoLockMask:
+    serializedVersion: 2
+    m_Bits: 64
+  burstFx: {fileID: 1853058852647285779, guid: ebceb8a753621d442a3b9e684c04f005, type: 3}
+  burstPose:
+    distance: 0
+    offset: {x: 0, y: 0, z: 0}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 2, y: 2, z: 2}
+  burstAt: 0.15
+  detonateAt: 1
+  segmentCount: 4
+  segmentInterval: 0.15
+  damage: 48
+  poiseDamage: 5
+  segmentDamage:
+  - 10
+  - 12
+  - 15
+  - 11
+  critRate: 0.2
+  critMultiplier: 2

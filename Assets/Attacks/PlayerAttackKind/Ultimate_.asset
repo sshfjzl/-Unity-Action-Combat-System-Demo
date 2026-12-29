@@ -1,0 +1,79 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 092ca2dc26b1e8f4492195c23ee7d4a8, type: 3}
+  m_Name: Ultimate_
+  m_EditorClassIdentifier: Assembly-CSharp::UltimateDefinition
+  animatorStateName: Ultimate-wind-up
+  useCameraShots: 1
+  chargeShotOffset: {x: 0, y: 1.5, z: 0.5}
+  chargeShotEuler: {x: 0, y: 180, z: 0}
+  ultimateShotOffset: {x: 0, y: 4, z: -4}
+  ultimateShotEuler: {x: 30, y: 0, z: 0}
+  chargeTime: 1.2
+  spawnTime: 0.4
+  riseDepth: 2.5
+  hoverTime: 1.5
+  turnTime: 0.3
+  launchInterval: 0.1
+  fadeDelay: 0.7
+  fadeTime: 0.7
+  riseHeight: 1.5
+  riseTime: 0.6
+  fallTime: 0.8
+  diveStagger: 0.03
+  bladePrefab: {fileID: 2738873016509989060, guid: 15a5f780dbbec444c80612c2bbfc5461, type: 3}
+  bladeTipAxis: {x: 0, y: 1, z: 0}
+  hoverTipDown: 1
+  bladeCount: 80
+  ringRadius: 8
+  heightMin: 2
+  heightMax: 6
+  launchCount: 20
+  spinSpeed: 45
+  bobAmplitude: 0.15
+  flySpeed: 30
+  hitRadius: 1
+  groundLayer:
+    serializedVersion: 2
+    m_Bits: 512
+  targetMask:
+    serializedVersion: 2
+    m_Bits: 64
+  targetSearchRadius: 20
+  damage: 20
+  poiseDamage: 8
+  critRate: 0.2
+  critMultiplier: 2
+  damageType: 3
+  impactFx: {fileID: 2465785194192440128, guid: 2d9273a1456db4c4e9e2987060c3c816, type: 3}
+  impactFxOffset: {x: 0, y: 0, z: 0.05}
+  impactFxEuler: {x: 0, y: 0, z: 0}
+  impactFxScale: {x: 0.5, y: 0.5, z: 0.5}
+  impactFxClusterRadius: 2
+  impactMaxInWindow: 2
+  impactWindow: 1
+  groundForwardDistance: 0.2
+  groundForwardSpeed: 2
+  groundLingerTime: 1
+  bladeIdleFx: {fileID: 7225216345489962585, guid: e99f020a1504d8e458656a5159d82815, type: 3}
+  idleFxOffset: {x: 0, y: -0.5, z: 0}
+  idleFxEuler: {x: 0, y: 0, z: 0}
+  idleFxScale: {x: 0.2, y: 0.2, z: 0.2}
+  bladeTrailFx: {fileID: 8041152646951664015, guid: b9a99c76c99eff44dac94092a2e098f7, type: 3}
+  trailFxOffset: {x: 0, y: 0, z: 0}
+  trailFxEuler: {x: 0, y: 0, z: 0}
+  trailFxScale: {x: 1, y: 1, z: 1}
+  dimWeight: 0.6
+  dimFadeTime: 0.6
+  energyCost: 100
+  energyGainOnHit: 0
+  enemyRageGain: 3

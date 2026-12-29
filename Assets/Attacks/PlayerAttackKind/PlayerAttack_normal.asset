@@ -1,0 +1,127 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b6cfcb017cc0d5f47a4b01b2a226afa9, type: 3}
+  m_Name: PlayerAttack_normal
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerAttackDefinition
+  segmentAudio:
+  - swingSfx: {fileID: 8300000, guid: c457da8ef6c16fa498368d7af133ce72, type: 3}
+    swingSfxDelay: 0
+    hitSfx: {fileID: 0}
+    hitSfxDelay: 0
+  - swingSfx: {fileID: 8300000, guid: 7bdc6a6a21cb1e14799969732b3a5745, type: 3}
+    swingSfxDelay: 0
+    hitSfx: {fileID: 0}
+    hitSfxDelay: 0
+  - swingSfx: {fileID: 8300000, guid: 6ca5e0c0a61fb6a4aab082f9202b28de, type: 3}
+    swingSfxDelay: 0
+    hitSfx: {fileID: 0}
+    hitSfxDelay: 0
+  plungeSfx: {fileID: 0}
+  plungeSfxDelay: 0
+  plungeHitSfx: {fileID: 0}
+  plungeHitSfxDelay: 0
+  counterSfx: {fileID: 0}
+  counterSfxDelay: 0
+  finisherSfx: {fileID: 0}
+  finisherSfxDelay: 0
+  counterHitSfx: {fileID: 0}
+  counterHitSfxDelay: 0
+  enemyRageGainPerHit: 0
+  plungeSpeed: 14
+  logPlungeHits: 0
+  plungeDamage: 30
+  plungeEnergyGain: 3
+  plungePoiseDamage: 8
+  plungeRadius: 2.5
+  plungeRecovery: 0.35
+  plungeFx: {fileID: 5241176593275279683, guid: 43e4aa1e005bae34f9da07f48c397192, type: 3}
+  plungeFxOffset: {x: 0, y: 0, z: 0}
+  plungeFxEuler: {x: 0, y: -90, z: 0}
+  plungeFxScale: {x: 1, y: 1, z: 1}
+  showPlungePreview: 1
+  counterRune: {fileID: 6214290790432989472, guid: 44cb984e0eea0794a9fdf6a768e17d49, type: 3}
+  counterRunePose:
+    distance: 2
+    offset: {x: 0, y: 0, z: 0}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 1, y: 1, z: 1}
+  counterDamage: 35
+  counterEnergyGain: 10
+  counterPoiseDamage: 15
+  attackName: "\u666E\u901A\u653B\u51FB"
+  clips:
+  - Attack1
+  - Attack2
+  - Attack3
+  comboNextAt: 0.33
+  comboSheathAt:
+  - 0.66
+  - 0.65
+  - 0.66
+  finisherAt: 0.8
+  hasFinisher: 000001
+  finisherDamage:
+  - 0
+  - 0
+  - 25
+  windows:
+  - clip: Attack1
+    start: 0.08
+    end: 0.33
+    damage: 10
+    canBeParried: 0
+    poiseDamage: 2
+    energyGain: 2
+    rageGain: 2
+    slashEuler: {x: -8.848, y: -129.796, z: -71.081}
+    slashOffset: {x: 0, y: 0, z: 0}
+    slashScaleMul: 0
+    slashAxisScale: {x: 1, y: 1, z: 1}
+    hitFxPose:
+      distance: 0
+      offset: {x: 0, y: 0, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 1, y: 1, z: 1}
+  - clip: Attack2
+    start: 0.08
+    end: 0.2
+    damage: 12
+    canBeParried: 0
+    poiseDamage: 2
+    energyGain: 2
+    rageGain: 2
+    slashEuler: {x: 0, y: -180, z: 45}
+    slashOffset: {x: 0, y: 0, z: 0}
+    slashScaleMul: 0
+    slashAxisScale: {x: 1, y: 1, z: 1}
+    hitFxPose:
+      distance: 0
+      offset: {x: 0, y: 0, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 1, y: 1, z: 1}
+  - clip: Attack3
+    start: 0.1
+    end: 0.38
+    damage: 18
+    canBeParried: 0
+    poiseDamage: 3
+    energyGain: 4
+    rageGain: 3
+    slashEuler: {x: 0, y: -161.848, z: 32.703}
+    slashOffset: {x: 0, y: 0, z: 0}
+    slashScaleMul: 0
+    slashAxisScale: {x: 1, y: 1, z: 1}
+    hitFxPose:
+      distance: 0
+      offset: {x: 0, y: 0, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 1, y: 1, z: 1}

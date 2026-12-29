@@ -1,0 +1,58 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4d1264127fa748f4fb6fae598c7349d8, type: 3}
+  m_Name: Attack_Fan
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyAttackDefinition
+  attackName: "\u6247\u5F62\u4E09\u8FDE\u5F39"
+  style: 1
+  damage: 12
+  damageMultiplier: 0.8
+  castWindup: 0.7
+  canBeParried: 1
+  poiseDamage: 20
+  effectPrefab: {fileID: 5241176593275279683, guid: 43e4aa1e005bae34f9da07f48c397192, type: 3}
+  effectPose:
+    distance: 0
+    offset: {x: 0, y: 0.15, z: 0}
+    euler: {x: 0, y: -90, z: 0}
+    scale: {x: 1, y: 1, z: 1}
+  muzzleFxPose:
+    distance: 0
+    offset: {x: 0, y: 0, z: 0}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 1, y: 1, z: 1}
+  orbFxPose:
+    distance: 0
+    offset: {x: 0, y: 0, z: 0}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 1, y: 1, z: 1}
+  explosionFxPose:
+    distance: 0
+    offset: {x: 0, y: 0, z: 0}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 1, y: 1, z: 1}
+  clips:
+  - Skill_Fan
+  castRange: 8
+  damageRange: 7.5
+  showHitPreview: 1
+  fanHalfAngle: 18
+  fanRadius: 0.16
+  lockDuringPulse: 1
+  logPulseHits: 1
+  pulseWidth: 3
+  pulseHeight: 2.2
+  pulseCount: 6
+  pulseInterval: 0.4
+  cooldown: 6
+  giveUpMultiplier: 1.5
+  castSuccessMultiplier: 1.1

@@ -1,0 +1,64 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4d1264127fa748f4fb6fae598c7349d8, type: 3}
+  m_Name: Attack_Dash
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyAttackDefinition
+  castSfx: {fileID: 8300000, guid: 413c7ecc5e5d61448991e2de18dbb2ff, type: 3}
+  castSfxDelay: 0
+  hitSfx: {fileID: 0}
+  hitSfxDelay: 0
+  attackName: "\u5965\u672F\u91CD\u51FB"
+  style: 5
+  damage: 28
+  damageMultiplier: 1.35
+  castWindup: 1.05
+  canBeParried: 1
+  poiseDamage: 20
+  rageCost: 0
+  isUltimate: 0
+  effectPrefab: {fileID: 7794890351326272473, guid: ab1fdb701ed753047b02d7bcaff048ad, type: 3}
+  effectPose:
+    distance: 0
+    offset: {x: 0, y: 0, z: 0}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 2, y: 2, z: 2}
+  muzzleFxPose:
+    distance: 0
+    offset: {x: 0, y: 0, z: 0}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 1, y: 1, z: 1}
+  orbFxPose:
+    distance: 0
+    offset: {x: 0, y: 0, z: 0}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 1, y: 1, z: 1}
+  explosionFxPose:
+    distance: 0
+    offset: {x: 0, y: 0, z: 0}
+    euler: {x: 0, y: 0, z: 0}
+    scale: {x: 1, y: 1, z: 1}
+  clips:
+  - Skill_ArcaneSlam
+  castRange: 4
+  damageRange: 4
+  showHitPreview: 1
+  fanHalfAngle: 18
+  fanRadius: 0.16
+  lockDuringPulse: 1
+  logPulseHits: 1
+  pulseWidth: 3
+  pulseHeight: 2.2
+  pulseCount: 6
+  pulseInterval: 1
+  cooldown: 10
+  giveUpMultiplier: 1.25
+  castSuccessMultiplier: 1.3
