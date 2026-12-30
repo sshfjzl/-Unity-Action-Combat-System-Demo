@@ -21,15 +21,15 @@ MonoBehaviour:
   chargeTime: 1.2
   spawnTime: 0.4
   riseDepth: 2.5
-  hoverTime: 1.5
+  hoverTime: 0.5
   turnTime: 0.3
   launchInterval: 0.1
   fadeDelay: 0.7
-  fadeTime: 0.7
+  fadeTime: 0.4
   riseHeight: 1.5
   riseTime: 0.6
-  fallTime: 0.8
-  diveStagger: 0.03
+  fallTime: 0.4
+  diveStagger: 0.01
   bladePrefab: {fileID: 2738873016509989060, guid: 15a5f780dbbec444c80612c2bbfc5461, type: 3}
   bladeTipAxis: {x: 0, y: 1, z: 0}
   hoverTipDown: 1
@@ -54,6 +54,10 @@ MonoBehaviour:
   critRate: 0.2
   critMultiplier: 2
   damageType: 3
+  castSfx: {fileID: 0}
+  castSfxDelay: 0
+  impactHitSfx: {fileID: 0}
+  impactHitSfxDelay: 0
   impactFx: {fileID: 2465785194192440128, guid: 2d9273a1456db4c4e9e2987060c3c816, type: 3}
   impactFxOffset: {x: 0, y: 0, z: 0.05}
   impactFxEuler: {x: 0, y: 0, z: 0}
